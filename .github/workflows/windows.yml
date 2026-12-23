@@ -1,0 +1,83 @@
+name: Windows workflow
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - appveyor.yml
+      - .github/workflows/docker.yml
+      - .github/workflows/linux.yml
+      - .github/workflows/macos.yml
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - appveyor.yml
+      - .github/workflows/docker.yml
+      - .github/workflows/linux.yml
+      - .github/workflows/macos.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/cache@v6
+        with:
+          path: build-deps/downloads
+          key: nomacs-windows-${{ hashFiles('scripts/windows-msvc/prepare-ci.ps1') }}
+
+      - name: Prepare Qt and nomacs dependencies
+        run: ./scripts/windows-msvc/prepare-ci.ps1
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure
+        run: |
+          $qt = (Resolve-Path build-deps/qt).Path
+          $env:PATH = "$qt/bin;$env:PATH"
+          $env:NOMACS_DEPENDENCIES = (Resolve-Path build-deps/nomacs).Path.Replace('\', '/')
+          $env:PKG_CONFIG_PATH = "$env:NOMACS_DEPENDENCIES/lib/pkgconfig"
+          cmake -S ImageLounge -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            "-DCMAKE_PREFIX_PATH=$qt;$env:NOMACS_DEPENDENCIES" `
+            "-DCMAKE_INSTALL_PREFIX=$PWD/installer/nomacs.x64" `
+            "-DPKG_CONFIG_EXECUTABLE=$env:NOMACS_DEPENDENCIES/bin/pkgconf.exe" `
+            "-DOpenCV_DIR=$env:NOMACS_DEPENDENCIES/lib" `
+            -DBUILD_SHARED_LIBS=ON -DENABLE_QUAZIP=ON -DENABLE_TESTING=OFF
+
+      - name: Build and install
+        run: cmake --build build --target install
+
+      - name: Package MSI
+        run: cpack --config build/CPackConfig.cmake -C Release -B installer
+
+      - name: Package portable ZIP
+        run: python scripts/make-portable.py
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: installer/nomacs-setup-x64.msi
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: installer/nomacs-portable-win.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: translations
+          path: installer/nomacs.x64/bin/translations
+          if-no-files-found: error
+          retention-days: 30

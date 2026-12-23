@@ -34,12 +34,14 @@ jobs:
       - name: Prepare Qt and nomacs dependencies
         run: ./scripts/windows-msvc/prepare-ci.ps1
 
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
-      - name: Configure
+      - name: Configure, build and install with MSVC
         run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $devShell = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+            -find Common7\Tools\Launch-VsDevShell.ps1
+          if (!$devShell) { throw 'MSVC x64 developer shell not found' }
+          & $devShell -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+
           $qt = (Resolve-Path build-deps/qt).Path
           $env:PATH = "$qt/bin;$env:PATH"
           $env:NOMACS_DEPENDENCIES = (Resolve-Path build-deps/nomacs).Path.Replace('\', '/')
@@ -51,9 +53,9 @@ jobs:
             "-DPKG_CONFIG_EXECUTABLE=$env:NOMACS_DEPENDENCIES/bin/pkgconf.exe" `
             "-DOpenCV_DIR=$env:NOMACS_DEPENDENCIES/lib" `
             -DBUILD_SHARED_LIBS=ON -DENABLE_QUAZIP=ON -DENABLE_TESTING=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-      - name: Build and install
-        run: cmake --build build --target install
+          cmake --build build --target install
 
       - name: Package MSI
         run: cpack --config build/CPackConfig.cmake -C Release -B installer
